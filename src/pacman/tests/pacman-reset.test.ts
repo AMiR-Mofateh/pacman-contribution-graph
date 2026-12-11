@@ -1,4 +1,4 @@
-import { GAME_THEMES } from '../../shared/constants';
+import { GAME_THEMES, GRID_HEIGHT } from '../../shared/constants';
 import { GhostsMovement } from '../movement/ghosts-movement';
 import { PacmanMovement } from '../movement/pacman-movement';
 import { SVG } from '../renderers/svg';
@@ -60,6 +60,6 @@ describe('Pac-Man reset', () => {
 
 		expect(targetAfterReset).toBeUndefined();
 		expect(store.pacman.x).toBe(27);
-		expect(store.pacman.y).toBe(7);
+		expect(store.pacman.y).toBe(GRID_HEIGHT - 1);
 	});
 });

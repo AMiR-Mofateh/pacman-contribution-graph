@@ -4872,6 +4872,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   PACMAN_DEATH_DURATION: () => (/* binding */ PACMAN_DEATH_DURATION),
 /* harmony export */   PACMAN_POWERUP_DURATION: () => (/* binding */ PACMAN_POWERUP_DURATION),
 /* harmony export */   WALLS: () => (/* binding */ WALLS),
+/* harmony export */   getWallsVersion: () => (/* binding */ getWallsVersion),
 /* harmony export */   hasWall: () => (/* binding */ hasWall),
 /* harmony export */   setWall: () => (/* binding */ setWall)
 /* harmony export */ });
@@ -4931,7 +4932,11 @@ const WALLS = {
         .fill(null)
         .map(() => Array(_shared_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT + 1).fill({ active: false, id: '' }))
 };
+/* Everything worked out from the walls (valid moves, shortest paths) is kept until the walls change. */
+let wallsVersion = 0;
+const getWallsVersion = () => wallsVersion;
 const setWall = (x, y, direction, lineId, color) => {
+    wallsVersion++;
     if (direction === 'horizontal') {
         if (x >= 0 && x < WALLS.horizontal.length && y >= 0 && y < WALLS.horizontal[0].length) {
             WALLS.horizontal[x][y] = { active: true, id: lineId, color };
@@ -4974,7 +4979,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _movement_ghosts_movement__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../movement/ghosts-movement */ "./src/pacman/movement/ghosts-movement.ts");
 /* harmony import */ var _movement_pacman_movement__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../movement/pacman-movement */ "./src/pacman/movement/pacman-movement.ts");
 /* harmony import */ var _renderers_svg__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../renderers/svg */ "./src/pacman/renderers/svg.ts");
-/* harmony import */ var _constants__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ./constants */ "./src/pacman/core/constants.ts");
+/* harmony import */ var _random__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ./random */ "./src/pacman/core/random.ts");
+/* harmony import */ var _rules__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./rules */ "./src/pacman/core/rules.ts");
 var __awaiter = (undefined && undefined.__awaiter) || function (thisArg, _arguments, P, generator) {
     function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
     return new (P || (P = Promise))(function (resolve, reject) {
@@ -4989,6 +4995,158 @@ var __awaiter = (undefined && undefined.__awaiter) || function (thisArg, _argume
 
 
 
+
+/* ---------- main cycle ---------- */
+const stopGame = (store) => __awaiter(void 0, void 0, void 0, function* () {
+    clearInterval(store.gameInterval);
+});
+const finalizeGame = (store) => {
+    var _a;
+    const svg = _renderers_svg__WEBPACK_IMPORTED_MODULE_3__.SVG.generateAnimatedSVG(store);
+    store.config.svgCallback(svg);
+    if (store.config.gameStatsCallback) {
+        store.config.gameStatsCallback({
+            totalScore: store.pacman.totalPoints,
+            steps: store.aliveSteps,
+            ghostsEaten: (_a = store.pacman.ghostsEaten) !== null && _a !== void 0 ? _a : 0
+        });
+    }
+    store.config.gameOverCallback();
+};
+const startGame = (store) => __awaiter(void 0, void 0, void 0, function* () {
+    store.frameCount = 0;
+    store.aliveSteps = 0;
+    store.gameHistory = [];
+    store.cellEvents = [];
+    store.ghosts.forEach((g) => (g.scared = false));
+    _movement_ghosts_movement__WEBPACK_IMPORTED_MODULE_1__.GhostsMovement.resetGameMode();
+    store.grid = _shared_utils_utils__WEBPACK_IMPORTED_MODULE_0__.Utils.createGridFromData(store);
+    store.initialColors = store.grid.map((col) => col.map((cell) => cell.color));
+    // The same calendar always plays the same game, in the light and in the dark picture alike.
+    _random__WEBPACK_IMPORTED_MODULE_4__.Random.seed(_random__WEBPACK_IMPORTED_MODULE_4__.Random.seedFromText(store.grid.map((col) => col.map((cell) => `${cell.commitsCount}/${cell.level}`).join(',')).join(';')));
+    const remainingCells = () => store.grid.some((row) => row.some((cell) => cell.commitsCount > 0));
+    if (remainingCells()) {
+        _rules__WEBPACK_IMPORTED_MODULE_5__.Rules.placePacman(store);
+        _rules__WEBPACK_IMPORTED_MODULE_5__.Rules.placeGhosts(store);
+    }
+    const MAX_FRAMES = 3000;
+    while (remainingCells() && store.gameHistory.length < MAX_FRAMES) {
+        yield updateGame(store);
+    }
+    if (remainingCells()) {
+        finalizeGame(store);
+        return;
+    }
+    yield updateGame(store);
+});
+/* ---------- utilities ---------- */
+const determineGhostName = _rules__WEBPACK_IMPORTED_MODULE_5__.Rules.determineGhostName;
+/* ---------- update per frame ---------- */
+const updateGame = (store) => __awaiter(void 0, void 0, void 0, function* () {
+    store.frameCount++;
+    _rules__WEBPACK_IMPORTED_MODULE_5__.Rules.beginFrame(store);
+    const remaining = store.grid.some((row) => row.some((c) => c.commitsCount > 0));
+    if (!remaining) {
+        finalizeGame(store);
+        return;
+    }
+    _movement_pacman_movement__WEBPACK_IMPORTED_MODULE_2__.PacmanMovement.movePacman(store);
+    _rules__WEBPACK_IMPORTED_MODULE_5__.Rules.resolveFrame(store);
+    store.pacmanMouthOpen = !store.pacmanMouthOpen;
+    if (store.pacman.deadRemainingDuration === 0) {
+        store.aliveSteps++;
+    }
+    pushSnapshot(store);
+});
+/* ---------- snapshot helper ---------- */
+const pushSnapshot = (store) => {
+    store.gameHistory.push({
+        pacman: Object.assign(Object.assign({}, store.pacman), { recentPositions: [...store.pacman.recentPositions] }),
+        ghosts: store.ghosts.map((g) => (Object.assign({}, g)))
+    });
+};
+const Game = {
+    startGame,
+    stopGame
+};
+
+
+/***/ }),
+
+/***/ "./src/pacman/core/random.ts":
+/*!***********************************!*\
+  !*** ./src/pacman/core/random.ts ***!
+  \***********************************/
+/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
+
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   Random: () => (/* binding */ Random)
+/* harmony export */ });
+/**
+ * The random numbers of the Pac-Man game.
+ *
+ * They are seeded from the contribution calendar, so the same calendar always gives the same game
+ * (and the light and the dark picture show the same one). Their state can be read and put back,
+ * which lets Pac-Man play a few frames ahead and see exactly what the ghosts will do.
+ */
+let state = 0x9e3779b9;
+const seed = (value) => {
+    state = value >>> 0;
+};
+/** mulberry32: a number in [0, 1), like Math.random(). */
+const next = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let mixed = state;
+    mixed = Math.imul(mixed ^ (mixed >>> 15), mixed | 1);
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+};
+const getState = () => state;
+const setState = (value) => {
+    state = value >>> 0;
+};
+/** A seed from any text (FNV-1a). */
+const seedFromText = (text) => {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) {
+        hash ^= text.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193);
+    }
+    return hash >>> 0;
+};
+const Random = {
+    seed,
+    next,
+    getState,
+    setState,
+    seedFromText
+};
+
+
+/***/ }),
+
+/***/ "./src/pacman/core/rules.ts":
+/*!**********************************!*\
+  !*** ./src/pacman/core/rules.ts ***!
+  \**********************************/
+/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
+
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   Rules: () => (/* binding */ Rules)
+/* harmony export */ });
+/* harmony import */ var _movement_ghosts_movement__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../movement/ghosts-movement */ "./src/pacman/movement/ghosts-movement.ts");
+/* harmony import */ var _constants__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./constants */ "./src/pacman/core/constants.ts");
+
+
+/*
+ * The rules of one frame, apart from Pac-Man's own choice of move.
+ *
+ * They live here, away from the game loop, because two callers need exactly the same rules: the game
+ * itself and Pac-Man's planner, which plays frames ahead on copies of the game to see what happens.
+ * Everything below only touches store.pacman and store.ghosts (and the ghosts' own module state).
+ */
 /* ---------- positioning helpers ---------- */
 const placePacman = (store) => {
     store.pacman = {
@@ -5067,51 +5225,10 @@ const placeGhosts = (store) => {
         }
     });
 };
-/* ---------- main cycle ---------- */
-const stopGame = (store) => __awaiter(void 0, void 0, void 0, function* () {
-    clearInterval(store.gameInterval);
-});
-const finalizeGame = (store) => {
-    var _a;
-    const svg = _renderers_svg__WEBPACK_IMPORTED_MODULE_3__.SVG.generateAnimatedSVG(store);
-    store.config.svgCallback(svg);
-    if (store.config.gameStatsCallback) {
-        store.config.gameStatsCallback({
-            totalScore: store.pacman.totalPoints,
-            steps: store.aliveSteps,
-            ghostsEaten: (_a = store.pacman.ghostsEaten) !== null && _a !== void 0 ? _a : 0
-        });
-    }
-    store.config.gameOverCallback();
-};
-const startGame = (store) => __awaiter(void 0, void 0, void 0, function* () {
-    store.frameCount = 0;
-    store.aliveSteps = 0;
-    store.gameHistory = [];
-    store.cellEvents = [];
-    store.ghosts.forEach((g) => (g.scared = false));
-    _movement_ghosts_movement__WEBPACK_IMPORTED_MODULE_1__.GhostsMovement.resetGameMode();
-    store.grid = _shared_utils_utils__WEBPACK_IMPORTED_MODULE_0__.Utils.createGridFromData(store);
-    store.initialColors = store.grid.map((col) => col.map((cell) => cell.color));
-    const remainingCells = () => store.grid.some((row) => row.some((cell) => cell.commitsCount > 0));
-    if (remainingCells()) {
-        placePacman(store);
-        placeGhosts(store);
-    }
-    const MAX_FRAMES = 3000;
-    while (remainingCells() && store.gameHistory.length < MAX_FRAMES) {
-        yield updateGame(store);
-    }
-    if (remainingCells()) {
-        finalizeGame(store);
-        return;
-    }
-    yield updateGame(store);
-});
-/* ---------- utilities ---------- */
+/** Where Pac-Man comes back after he was caught: the bottom row, below the ghost house. */
 const resetPacman = (store) => {
     store.pacman.x = 27;
-    store.pacman.y = 7;
+    store.pacman.y = _constants__WEBPACK_IMPORTED_MODULE_1__.GRID_HEIGHT - 1;
     store.pacman.direction = 'right';
     store.pacman.recentPositions = [];
     store.pacman.target = undefined;
@@ -5120,9 +5237,8 @@ const determineGhostName = (index) => {
     const names = ['blinky', 'inky', 'pinky', 'clyde'];
     return names[index % names.length];
 };
-/* ---------- update per frame ---------- */
-const updateGame = (store) => __awaiter(void 0, void 0, void 0, function* () {
-    store.frameCount++;
+/* ---------- the frame, before Pac-Man moves ---------- */
+const beginFrame = (store) => {
     if (store.pacman.deadRemainingDuration > 0) {
         store.pacman.deadRemainingDuration--;
         if (store.pacman.deadRemainingDuration === 0) {
@@ -5162,31 +5278,23 @@ const updateGame = (store) => __awaiter(void 0, void 0, void 0, function* () {
             }
         }
     });
-    const remaining = store.grid.some((row) => row.some((c) => c.commitsCount > 0));
-    if (!remaining) {
-        finalizeGame(store);
-        return;
-    }
-    _movement_pacman_movement__WEBPACK_IMPORTED_MODULE_2__.PacmanMovement.movePacman(store);
+};
+/* ---------- the frame, after Pac-Man moved ---------- */
+const resolveFrame = (store) => {
     checkCollisions(store);
     if (store.pacman.deadRemainingDuration === 0) {
-        _movement_ghosts_movement__WEBPACK_IMPORTED_MODULE_1__.GhostsMovement.moveGhosts(store);
+        _movement_ghosts_movement__WEBPACK_IMPORTED_MODULE_0__.GhostsMovement.moveGhosts(store);
         checkCollisions(store);
     }
-    store.pacmanMouthOpen = !store.pacmanMouthOpen;
-    if (store.pacman.deadRemainingDuration === 0) {
-        store.aliveSteps++;
-    }
-    pushSnapshot(store);
-});
-/* ---------- snapshot helper ---------- */
-const pushSnapshot = (store) => {
-    store.gameHistory.push({
-        pacman: Object.assign(Object.assign({}, store.pacman), { recentPositions: [...store.pacman.recentPositions] }),
-        ghosts: store.ghosts.map((g) => (Object.assign({}, g)))
+};
+/* ---------- power-up, collisions & house ---------- */
+const activatePowerUp = (store) => {
+    store.pacman.powerupRemainingDuration = _constants__WEBPACK_IMPORTED_MODULE_1__.PACMAN_POWERUP_DURATION;
+    store.ghosts.forEach((g) => {
+        if (g.name !== 'eyes')
+            g.scared = true;
     });
 };
-/* ---------- collisions & house ---------- */
 const checkCollisions = (store) => {
     var _a;
     if (store.pacman.deadRemainingDuration)
@@ -5209,7 +5317,7 @@ const checkCollisions = (store) => {
                 store.pacman.points = 0;
                 store.pacman.powerupRemainingDuration = 0;
                 if (store.pacman.deadRemainingDuration === 0) {
-                    store.pacman.deadRemainingDuration = _constants__WEBPACK_IMPORTED_MODULE_4__.PACMAN_DEATH_DURATION;
+                    store.pacman.deadRemainingDuration = _constants__WEBPACK_IMPORTED_MODULE_1__.PACMAN_DEATH_DURATION;
                 }
                 return;
             }
@@ -5224,9 +5332,15 @@ const releaseGhostFromHouse = (store, name) => {
         ghost.direction = 'up';
     }
 };
-const Game = {
-    startGame,
-    stopGame
+const Rules = {
+    placePacman,
+    placeGhosts,
+    resetPacman,
+    determineGhostName,
+    beginFrame,
+    resolveFrame,
+    activatePowerUp,
+    checkCollisions
 };
 
 
@@ -5350,7 +5464,9 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   GhostsMovement: () => (/* binding */ GhostsMovement)
 /* harmony export */ });
 /* harmony import */ var _core_constants__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../core/constants */ "./src/pacman/core/constants.ts");
-/* harmony import */ var _movement_utils__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./movement-utils */ "./src/pacman/movement/movement-utils.ts");
+/* harmony import */ var _core_random__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../core/random */ "./src/pacman/core/random.ts");
+/* harmony import */ var _movement_utils__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ./movement-utils */ "./src/pacman/movement/movement-utils.ts");
+
 
 
 // Constants for ghost behavior
@@ -5370,6 +5486,11 @@ const resetGameMode = () => {
     currentMode = 'scatter';
     modeTimer = 0;
     dotsRemaining = 0;
+};
+const getModeState = () => ({ mode: currentMode, timer: modeTimer });
+const setModeState = (state) => {
+    currentMode = state.mode;
+    modeTimer = state.timer;
 };
 const moveGhosts = (store) => {
     // Calculate the total number of points remaining to define the behavior
@@ -5524,7 +5645,7 @@ const moveGhostToScatterTarget = (ghost, store) => {
     ghost.target = target;
     // At the corner, step to an adjacent cell so BFS loops the ghost back next frame
     if (ghost.x === target.x && ghost.y === target.y) {
-        const moves = _movement_utils__WEBPACK_IMPORTED_MODULE_1__.MovementUtils.getValidMoves(ghost.x, ghost.y);
+        const moves = _movement_utils__WEBPACK_IMPORTED_MODULE_2__.MovementUtils.getValidMoves(ghost.x, ghost.y);
         if (moves.length > 0) {
             const [dx, dy] = moves[0];
             ghost.x += dx;
@@ -5601,7 +5722,7 @@ const moveScaredGhost = (ghost, store) => {
     // Filter moves that generally go toward the target but with randomness
     let possibleMoves = validMoves;
     // 50% chance to choose a completely random move
-    if (Math.random() < 0.5) {
+    if (_core_random__WEBPACK_IMPORTED_MODULE_1__.Random.next() < 0.5) {
         // Choose any valid move
     }
     else {
@@ -5617,7 +5738,7 @@ const moveScaredGhost = (ghost, store) => {
         }
     }
     // Choose a random move from the possible moves
-    const [moveX, moveY] = possibleMoves[Math.floor(Math.random() * possibleMoves.length)];
+    const [moveX, moveY] = possibleMoves[Math.floor(_core_random__WEBPACK_IMPORTED_MODULE_1__.Random.next() * possibleMoves.length)];
     // Update ghost direction based on movement
     if (moveX > 0)
         ghost.direction = 'right';
@@ -5632,7 +5753,7 @@ const moveScaredGhost = (ghost, store) => {
 };
 // Function to get valid moves that are not reversals of the current direction
 const getValidMovesWithoutReverse = (ghost) => {
-    const validMoves = _movement_utils__WEBPACK_IMPORTED_MODULE_1__.MovementUtils.getValidMoves(ghost.x, ghost.y);
+    const validMoves = _movement_utils__WEBPACK_IMPORTED_MODULE_2__.MovementUtils.getValidMoves(ghost.x, ghost.y);
     // Do not allow the ghost to reverse its direction unless it is the only way
     return validMoves.filter((move) => {
         const [dx, dy] = move;
@@ -5659,7 +5780,7 @@ const moveEyesToHome = (ghost, store) => {
         return;
     }
     // Eyes move faster than normal ghosts
-    const nextMove = _movement_utils__WEBPACK_IMPORTED_MODULE_1__.MovementUtils.findNextStepDijkstra({ x: ghost.x, y: ghost.y }, respawnPosition);
+    const nextMove = _movement_utils__WEBPACK_IMPORTED_MODULE_2__.MovementUtils.findNextStepDijkstra({ x: ghost.x, y: ghost.y }, respawnPosition);
     if (nextMove) {
         // Calculate direction based on movement
         const dx = nextMove.x - ghost.x;
@@ -5710,10 +5831,7 @@ const moveGhostWithPersonality = (ghost, store) => {
     }
 };
 // Improved version of BFS that respects the no-reversion rule
-const BFSTargetLocation = (startX, startY, targetX, targetY, currentDirection) => {
-    // If we are already on target, no need to move
-    if (startX === targetX && startY === targetY)
-        return null;
+const searchFirstStep = (startX, startY, targetX, targetY, currentDirection) => {
     const queue = [{ x: startX, y: startY, direction: currentDirection || 'right' }];
     let queueHead = 0;
     const visited = new Set();
@@ -5722,7 +5840,7 @@ const BFSTargetLocation = (startX, startY, targetX, targetY, currentDirection) =
         const current = queue[queueHead++];
         const { x, y, firstStep, direction } = current;
         // Get valid moves
-        const validMoves = _movement_utils__WEBPACK_IMPORTED_MODULE_1__.MovementUtils.getValidMoves(x, y);
+        const validMoves = _movement_utils__WEBPACK_IMPORTED_MODULE_2__.MovementUtils.getValidMoves(x, y);
         // Filter out moves that would reverse the current direction
         const filteredMoves = validMoves.filter((move) => {
             const [dx, dy] = move;
@@ -5775,11 +5893,43 @@ const BFSTargetLocation = (startX, startY, targetX, targetY, currentDirection) =
             queue.push({ x: newX, y: newY, firstStep: nextFirstStep, direction: newDirection });
         }
     }
+    return null;
+};
+/* The search above only depends on the walls, so every answer is worked out once and kept. */
+let firstStepWallsVersion = -1;
+let firstStepCache = new Map();
+const DIRECTION_INDEX = { right: 0, left: 1, up: 2, down: 3 };
+const isCell = (x, y) => (x | 0) === x && (y | 0) === y && x >= 0 && x < _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_WIDTH && y >= 0 && y < _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT;
+const findFirstStep = (startX, startY, targetX, targetY, currentDirection) => {
+    if (!isCell(startX, startY) || !isCell(targetX, targetY)) {
+        return searchFirstStep(startX, startY, targetX, targetY, currentDirection);
+    }
+    if (firstStepWallsVersion !== (0,_core_constants__WEBPACK_IMPORTED_MODULE_0__.getWallsVersion)()) {
+        firstStepWallsVersion = (0,_core_constants__WEBPACK_IMPORTED_MODULE_0__.getWallsVersion)();
+        firstStepCache = new Map();
+    }
+    const cells = _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_WIDTH * _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT;
+    const key = ((startX * _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT + startY) * cells + targetX * _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT + targetY) * 4 + DIRECTION_INDEX[currentDirection || 'right'];
+    let step = firstStepCache.get(key);
+    if (step === undefined) {
+        step = searchFirstStep(startX, startY, targetX, targetY, currentDirection);
+        firstStepCache.set(key, step);
+    }
+    return step;
+};
+/** Where a ghost steps next on its way to a target. The answer is shared between callers: read it only. */
+const BFSTargetLocation = (startX, startY, targetX, targetY, currentDirection) => {
+    // If we are already on target, no need to move
+    if (startX === targetX && startY === targetY)
+        return null;
+    const firstStep = findFirstStep(startX, startY, targetX, targetY, currentDirection);
+    if (firstStep)
+        return firstStep;
     // If we don't find a path, check if there is any valid movement
-    const validMoves = _movement_utils__WEBPACK_IMPORTED_MODULE_1__.MovementUtils.getValidMoves(startX, startY);
+    const validMoves = _movement_utils__WEBPACK_IMPORTED_MODULE_2__.MovementUtils.getValidMoves(startX, startY);
     if (validMoves.length > 0) {
         // Choose a random move if we can't find a path
-        const [dx, dy] = validMoves[Math.floor(Math.random() * validMoves.length)];
+        const [dx, dy] = validMoves[Math.floor(_core_random__WEBPACK_IMPORTED_MODULE_1__.Random.next() * validMoves.length)];
         let direction = currentDirection;
         if (dx > 0)
             direction = 'right';
@@ -5816,7 +5966,7 @@ const calculateGhostTarget = (ghost, store) => {
             speedMultiplier = 1.4; // 40% faster
         }
         // Apply speed multiplier if chasing Pac-Man
-        if (Math.random() < 0.8 * speedMultiplier) {
+        if (_core_random__WEBPACK_IMPORTED_MODULE_1__.Random.next() < 0.8 * speedMultiplier) {
             // Blinky aims directly at Pac-Man
             return { x: pacman.x, y: pacman.y };
         }
@@ -5870,7 +6020,7 @@ const calculateGhostTarget = (ghost, store) => {
             twoAhead.y = Math.min(Math.max(twoAhead.y, 0), _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT - 1);
             return twoAhead;
         case 'clyde': // Orange - Toggles between chasing and random
-            const distanceToPacman = _movement_utils__WEBPACK_IMPORTED_MODULE_1__.MovementUtils.calculateDistance(ghost.x, ghost.y, pacman.x, pacman.y);
+            const distanceToPacman = _movement_utils__WEBPACK_IMPORTED_MODULE_2__.MovementUtils.calculateDistance(ghost.x, ghost.y, pacman.x, pacman.y);
             // Clyde's special behavior: if he's too close, he runs away to his corner
             if (distanceToPacman < 8) {
                 return SCATTER_CORNERS['clyde']; // Go to your corner when close
@@ -5901,8 +6051,8 @@ const getPacmanDirection = (store) => {
 // Get a random destination for spooked ghosts
 const getRandomDestination = (x, y) => {
     const maxDistance = 8;
-    const randomX = x + Math.floor(Math.random() * (2 * maxDistance + 1)) - maxDistance;
-    const randomY = y + Math.floor(Math.random() * (2 * maxDistance + 1)) - maxDistance;
+    const randomX = x + Math.floor(_core_random__WEBPACK_IMPORTED_MODULE_1__.Random.next() * (2 * maxDistance + 1)) - maxDistance;
+    const randomY = y + Math.floor(_core_random__WEBPACK_IMPORTED_MODULE_1__.Random.next() * (2 * maxDistance + 1)) - maxDistance;
     return {
         x: Math.max(0, Math.min(randomX, _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_WIDTH - 1)),
         y: Math.max(0, Math.min(randomY, _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT - 1))
@@ -5910,7 +6060,9 @@ const getRandomDestination = (x, y) => {
 };
 const GhostsMovement = {
     moveGhosts,
-    resetGameMode
+    resetGameMode,
+    getModeState,
+    setModeState
 };
 
 
@@ -5928,7 +6080,33 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */ });
 /* harmony import */ var _core_constants__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../core/constants */ "./src/pacman/core/constants.ts");
 
+/* The walls never move during a game, so what follows from them is worked out once and kept. */
+let cachedWallsVersion = -1;
+let validMovesCache = [];
+let nextStepCache = new Map();
+const refreshCaches = () => {
+    const version = (0,_core_constants__WEBPACK_IMPORTED_MODULE_0__.getWallsVersion)();
+    if (version !== cachedWallsVersion) {
+        cachedWallsVersion = version;
+        validMovesCache = [];
+        nextStepCache = new Map();
+    }
+};
+const isCell = (x, y) => (x | 0) === x && (y | 0) === y && x >= 0 && x < _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_WIDTH && y >= 0 && y < _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT;
+/** The moves the walls allow from a cell. The array is shared between callers: read it, do not change it. */
 const getValidMoves = (x, y) => {
+    if (!isCell(x, y))
+        return computeValidMoves(x, y);
+    refreshCaches();
+    const key = x * _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT + y;
+    let moves = validMovesCache[key];
+    if (!moves) {
+        moves = computeValidMoves(x, y);
+        validMovesCache[key] = moves;
+    }
+    return moves;
+};
+const computeValidMoves = (x, y) => {
     const directions = [
         [-1, 0],
         [1, 0],
@@ -5959,31 +6137,45 @@ const getValidMoves = (x, y) => {
 const calculateDistance = (x1, y1, x2, y2) => {
     return Math.sqrt(Math.pow(x2 - x1, 2) + Math.pow(y2 - y1, 2));
 };
+const searchNextStepDijkstra = (start, target) => {
+    if (start.x === target.x && start.y === target.y)
+        return null;
+    const pq = [Object.assign(Object.assign({}, start), { cost: 0, path: [] })];
+    const visited = new Set([`${start.x},${start.y}`]);
+    while (pq.length) {
+        pq.sort((a, b) => a.cost - b.cost);
+        const { x, y, cost, path } = pq.shift();
+        for (const [dx, dy] of getValidMoves(x, y)) {
+            const nx = x + dx, ny = y + dy, key = `${nx},${ny}`;
+            if (visited.has(key))
+                continue;
+            visited.add(key);
+            const newPath = [...path, { x: nx, y: ny }];
+            if (nx === target.x && ny === target.y) {
+                return newPath.length > 0 ? newPath[0] : null;
+            }
+            pq.push({ x: nx, y: ny, cost: cost + 1, path: newPath });
+        }
+    }
+    return null;
+};
+/** The first step of a shortest way from start to target. The answer is shared between callers: read it only. */
+const findNextStepDijkstra = (start, target) => {
+    if (!isCell(start.x, start.y) || !isCell(target.x, target.y))
+        return searchNextStepDijkstra(start, target);
+    refreshCaches();
+    const key = (start.x * _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT + start.y) * _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_WIDTH * _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT + target.x * _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT + target.y;
+    let step = nextStepCache.get(key);
+    if (step === undefined) {
+        step = searchNextStepDijkstra(start, target);
+        nextStepCache.set(key, step);
+    }
+    return step;
+};
 const MovementUtils = {
     getValidMoves,
     calculateDistance,
-    findNextStepDijkstra(start, target) {
-        if (start.x === target.x && start.y === target.y)
-            return null;
-        const pq = [Object.assign(Object.assign({}, start), { cost: 0, path: [] })];
-        const visited = new Set([`${start.x},${start.y}`]);
-        while (pq.length) {
-            pq.sort((a, b) => a.cost - b.cost);
-            const { x, y, cost, path } = pq.shift();
-            for (const [dx, dy] of getValidMoves(x, y)) {
-                const nx = x + dx, ny = y + dy, key = `${nx},${ny}`;
-                if (visited.has(key))
-                    continue;
-                visited.add(key);
-                const newPath = [...path, { x: nx, y: ny }];
-                if (nx === target.x && ny === target.y) {
-                    return newPath.length > 0 ? newPath[0] : null;
-                }
-                pq.push({ x: nx, y: ny, cost: cost + 1, path: newPath });
-            }
-        }
-        return null;
-    }
+    findNextStepDijkstra
 };
 
 
@@ -6000,9 +6192,13 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   PacmanMovement: () => (/* binding */ PacmanMovement)
 /* harmony export */ });
 /* harmony import */ var _core_constants__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../core/constants */ "./src/pacman/core/constants.ts");
-/* harmony import */ var _types__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../types */ "./src/pacman/types.ts");
-/* harmony import */ var _shared_utils_utils__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../../shared/utils/utils */ "./src/shared/utils/utils.ts");
-/* harmony import */ var _movement_utils__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ./movement-utils */ "./src/pacman/movement/movement-utils.ts");
+/* harmony import */ var _core_rules__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../core/rules */ "./src/pacman/core/rules.ts");
+/* harmony import */ var _types__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../types */ "./src/pacman/types.ts");
+/* harmony import */ var _shared_utils_utils__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../../shared/utils/utils */ "./src/shared/utils/utils.ts");
+/* harmony import */ var _movement_utils__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ./movement-utils */ "./src/pacman/movement/movement-utils.ts");
+/* harmony import */ var _pacman_planner__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./pacman-planner */ "./src/pacman/movement/pacman-planner.ts");
+
+
 
 
 
@@ -6011,6 +6207,28 @@ const RECENT_POSITIONS_LIMIT = 5;
 const movePacman = (store) => {
     if (store.pacman.deadRemainingDuration)
         return;
+    // Pac-Man plans his game ahead (see pacman-planner.ts). The heuristic below is what he did
+    // before he could, and what he still does should there be no plan to follow.
+    let planned = null;
+    try {
+        planned = _pacman_planner__WEBPACK_IMPORTED_MODULE_5__.PacmanPlanner.nextCell(store);
+    }
+    catch (error) {
+        console.error('Error in the Pac-Man planner:', error);
+    }
+    if (planned) {
+        try {
+            updatePacmanPosition(store, planned);
+            checkAndEatPoint(store);
+        }
+        catch (error) {
+            console.error('Error in movePacman:', error);
+        }
+        return;
+    }
+    moveByHeuristic(store);
+};
+const moveByHeuristic = (store) => {
     const hasPowerup = !!store.pacman.powerupRemainingDuration;
     const scaredGhosts = store.ghosts.filter((ghost) => ghost.scared);
     let targetPosition;
@@ -6051,7 +6269,7 @@ const findClosestScaredGhost = (store) => {
     if (scaredGhosts.length === 0)
         return null;
     return scaredGhosts.reduce((closest, ghost) => {
-        const distance = _movement_utils__WEBPACK_IMPORTED_MODULE_3__.MovementUtils.calculateDistance(ghost.x, ghost.y, store.pacman.x, store.pacman.y);
+        const distance = _movement_utils__WEBPACK_IMPORTED_MODULE_4__.MovementUtils.calculateDistance(ghost.x, ghost.y, store.pacman.x, store.pacman.y);
         return distance < closest.distance ? { x: ghost.x, y: ghost.y, distance } : closest;
     }, { x: store.pacman.x, y: store.pacman.y, distance: Infinity });
 };
@@ -6061,7 +6279,7 @@ const findOptimalTarget = (store) => {
         for (let y = 0; y < _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT; y++) {
             const cell = store.grid[x][y];
             if (cell.level !== 'NONE') {
-                const distance = _movement_utils__WEBPACK_IMPORTED_MODULE_3__.MovementUtils.calculateDistance(x, y, store.pacman.x, store.pacman.y);
+                const distance = _movement_utils__WEBPACK_IMPORTED_MODULE_4__.MovementUtils.calculateDistance(x, y, store.pacman.x, store.pacman.y);
                 const value = cell.commitsCount / (distance + 1);
                 pointCells.push({ x, y, value });
             }
@@ -6081,13 +6299,13 @@ const GHOST_ADJACENT_PENALTY = 1000000;
 const resolveSafetyWeight = (store) => {
     let safetyWeight = 0.5;
     switch (store.config.playerStyle) {
-        case _types__WEBPACK_IMPORTED_MODULE_1__.PlayerStyle.CONSERVATIVE:
+        case _types__WEBPACK_IMPORTED_MODULE_2__.PlayerStyle.CONSERVATIVE:
             safetyWeight = 3.0;
             break;
-        case _types__WEBPACK_IMPORTED_MODULE_1__.PlayerStyle.AGGRESSIVE:
+        case _types__WEBPACK_IMPORTED_MODULE_2__.PlayerStyle.AGGRESSIVE:
             safetyWeight = 0.3;
             break;
-        case _types__WEBPACK_IMPORTED_MODULE_1__.PlayerStyle.OPPORTUNISTIC:
+        case _types__WEBPACK_IMPORTED_MODULE_2__.PlayerStyle.OPPORTUNISTIC:
         default:
             safetyWeight = 0.8;
             break;
@@ -6095,13 +6313,13 @@ const resolveSafetyWeight = (store) => {
     let closestGhostDistance = Infinity;
     store.ghosts.forEach((ghost) => {
         if (!ghost.scared) {
-            const dist = _movement_utils__WEBPACK_IMPORTED_MODULE_3__.MovementUtils.calculateDistance(store.pacman.x, store.pacman.y, ghost.x, ghost.y);
+            const dist = _movement_utils__WEBPACK_IMPORTED_MODULE_4__.MovementUtils.calculateDistance(store.pacman.x, store.pacman.y, ghost.x, ghost.y);
             closestGhostDistance = Math.min(closestGhostDistance, dist);
         }
     });
-    const proximityThreshold = store.config.playerStyle === _types__WEBPACK_IMPORTED_MODULE_1__.PlayerStyle.CONSERVATIVE ? 5 : 7;
+    const proximityThreshold = store.config.playerStyle === _types__WEBPACK_IMPORTED_MODULE_2__.PlayerStyle.CONSERVATIVE ? 5 : 7;
     const dangerNearby = closestGhostDistance < proximityThreshold;
-    if (store.config.playerStyle === _types__WEBPACK_IMPORTED_MODULE_1__.PlayerStyle.CONSERVATIVE && dangerNearby) {
+    if (store.config.playerStyle === _types__WEBPACK_IMPORTED_MODULE_2__.PlayerStyle.CONSERVATIVE && dangerNearby) {
         safetyWeight *= 5;
     }
     return safetyWeight;
@@ -6154,7 +6372,7 @@ const calculateOptimalPath = (store, target) => {
         if (currentKey === targetKey) {
             return reconstructFirstStep(cameFrom, targetKey, startKey);
         }
-        for (const [dx, dy] of _movement_utils__WEBPACK_IMPORTED_MODULE_3__.MovementUtils.getValidMoves(current.x, current.y)) {
+        for (const [dx, dy] of _movement_utils__WEBPACK_IMPORTED_MODULE_4__.MovementUtils.getValidMoves(current.x, current.y)) {
             const nx = current.x + dx;
             const ny = current.y + dy;
             const neighborKey = `${nx},${ny}`;
@@ -6203,7 +6421,7 @@ const createDangerMap = (store) => {
     return map;
 };
 const makeDesperationMove = (store) => {
-    const validMoves = _movement_utils__WEBPACK_IMPORTED_MODULE_3__.MovementUtils.getValidMoves(store.pacman.x, store.pacman.y);
+    const validMoves = _movement_utils__WEBPACK_IMPORTED_MODULE_4__.MovementUtils.getValidMoves(store.pacman.x, store.pacman.y);
     if (validMoves.length === 0)
         return;
     const safest = validMoves.reduce((best, [dx, dy]) => {
@@ -6212,7 +6430,7 @@ const makeDesperationMove = (store) => {
         let minDist = Infinity;
         store.ghosts.forEach((ghost) => {
             if (!ghost.scared) {
-                const dist = _movement_utils__WEBPACK_IMPORTED_MODULE_3__.MovementUtils.calculateDistance(ghost.x, ghost.y, newX, newY);
+                const dist = _movement_utils__WEBPACK_IMPORTED_MODULE_4__.MovementUtils.calculateDistance(ghost.x, ghost.y, newX, newY);
                 minDist = Math.min(minDist, dist);
             }
         });
@@ -6241,9 +6459,9 @@ const checkAndEatPoint = (store) => {
     if (cell.level !== 'NONE') {
         store.pacman.totalPoints += cell.commitsCount;
         store.pacman.points++;
-        const theme = _shared_utils_utils__WEBPACK_IMPORTED_MODULE_2__.Utils.getCurrentTheme(store);
+        const theme = _shared_utils_utils__WEBPACK_IMPORTED_MODULE_3__.Utils.getCurrentTheme(store);
         if (cell.level === 'FOURTH_QUARTILE') {
-            activatePowerUp(store);
+            _core_rules__WEBPACK_IMPORTED_MODULE_1__.Rules.activatePowerUp(store);
         }
         cell.level = 'NONE';
         cell.color = theme.intensityColors[0];
@@ -6258,15 +6476,529 @@ const checkAndEatPoint = (store) => {
         store.config.pointsIncreasedCallback(store.pacman.totalPoints);
     }
 };
-const activatePowerUp = (store) => {
-    store.pacman.powerupRemainingDuration = _core_constants__WEBPACK_IMPORTED_MODULE_0__.PACMAN_POWERUP_DURATION;
-    store.ghosts.forEach((g) => {
-        if (g.name !== 'eyes')
-            g.scared = true;
-    });
-};
 const PacmanMovement = {
     movePacman
+};
+
+
+/***/ }),
+
+/***/ "./src/pacman/movement/pacman-planner.ts":
+/*!***********************************************!*\
+  !*** ./src/pacman/movement/pacman-planner.ts ***!
+  \***********************************************/
+/***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
+
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   PacmanPlanner: () => (/* binding */ PacmanPlanner)
+/* harmony export */ });
+/* harmony import */ var _core_constants__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../core/constants */ "./src/pacman/core/constants.ts");
+/* harmony import */ var _core_random__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../core/random */ "./src/pacman/core/random.ts");
+/* harmony import */ var _core_rules__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../core/rules */ "./src/pacman/core/rules.ts");
+/* harmony import */ var _ghosts_movement__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ./ghosts-movement */ "./src/pacman/movement/ghosts-movement.ts");
+/* harmony import */ var _movement_utils__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ./movement-utils */ "./src/pacman/movement/movement-utils.ts");
+
+
+
+
+
+/*
+ * Pac-Man's planner.
+ *
+ * The ghosts follow fixed rules and the game's random numbers come from a seed, so what the ghosts
+ * will answer to any move of Pac-Man can be worked out beforehand. Pac-Man does exactly that. He
+ * follows a short tour through the dots and, every few frames, plays the most promising lines of
+ * play forward on copies of the game, with the real rules and the ghosts' real answers, then walks
+ * the start of the best line on which no ghost gets him. If no line survives, the last stretch is
+ * taken back and another one is tried. The result is a game in which he eats every dot and is never
+ * caught, whenever such a game can be found; where it cannot, he at least stays alive as long as
+ * there is a way to.
+ */
+const CELLS = _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_WIDTH * _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT;
+const STEP_X = [1, 0, -1, 0];
+const STEP_Y = [0, 1, 0, -1];
+const HEADINGS = ['right', 'down', 'left', 'up'];
+const USUAL = { lookahead: 16, keep: 32, commit: 4, closeCost: 2.5e6 };
+/* Tried one after the other when the usual way finds no game that clears the board without a death. */
+const OTHER_WAYS = [
+    { lookahead: 24, keep: 24, commit: 3, closeCost: 2.5e6 },
+    { lookahead: 16, keep: 64, commit: 2, closeCost: 0 } // more lines, and no qualms about ghosts close by
+];
+const STALL = 40; // frames without a dot after which Pac-Man goes for another dot first
+const POWER_LEVEL = 4; // the level of a cell that works as a power pellet
+const FIRST_EFFORT = 1200000; // simulated frames one attempt at a whole game may cost
+const LATER_EFFORT = 400000; // the same for a plan made in the middle of a game
+const TOTAL_EFFORT = 12000000; // what all the plans of one game may cost before he plans cheaply
+const TIRED_EFFORT = 20000; // a cheap plan
+const SEEDS = 4; // games tried from the start, each with other random numbers; the best one is played
+const LEVELS = { NONE: 0, FIRST_QUARTILE: 1, SECOND_QUARTILE: 2, THIRD_QUARTILE: 3, FOURTH_QUARTILE: 4 };
+let knownMaze;
+const getMaze = () => {
+    if (knownMaze && knownMaze.version === (0,_core_constants__WEBPACK_IMPORTED_MODULE_0__.getWallsVersion)())
+        return knownMaze;
+    const exits = [];
+    for (let x = 0; x < _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_WIDTH; x++) {
+        for (let y = 0; y < _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT; y++) {
+            exits.push(_movement_utils__WEBPACK_IMPORTED_MODULE_4__.MovementUtils.getValidMoves(x, y).map(([dx, dy]) => (dx > 0 ? 0 : dy > 0 ? 1 : dx < 0 ? 2 : 3)));
+        }
+    }
+    const distance = new Int16Array(CELLS * CELLS).fill(-1);
+    for (let start = 0; start < CELLS; start++) {
+        const queue = [start];
+        distance[start * CELLS + start] = 0;
+        for (let head = 0; head < queue.length; head++) {
+            const cell = queue[head];
+            for (const heading of exits[cell]) {
+                const neighbour = cell + STEP_X[heading] * _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT + STEP_Y[heading];
+                if (distance[start * CELLS + neighbour] < 0) {
+                    distance[start * CELLS + neighbour] = distance[start * CELLS + cell] + 1;
+                    queue.push(neighbour);
+                }
+            }
+        }
+    }
+    knownMaze = { version: (0,_core_constants__WEBPACK_IMPORTED_MODULE_0__.getWallsVersion)(), exits, distance };
+    return knownMaze;
+};
+const MARKS = new Int32Array(CELLS);
+for (let cell = 0, value = 0x2545f491; cell < CELLS; cell++) {
+    value ^= value << 13;
+    value ^= value >>> 17;
+    value ^= value << 5;
+    MARKS[cell] = value;
+}
+const cellOf = (sim) => sim.pacman.x * _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT + sim.pacman.y;
+/** Everything about a position that decides how the game goes on, as text. */
+const describe = (pacman, ghosts, mode, rng) => {
+    var _a, _b;
+    let text = `${pacman.x},${pacman.y}${pacman.direction[0]}${pacman.powerupRemainingDuration}${mode.mode[0]}${mode.timer},${rng}`;
+    for (const ghost of ghosts) {
+        text +=
+            `|${ghost.x},${ghost.y},${(_a = ghost.subX) !== null && _a !== void 0 ? _a : 0},${(_b = ghost.subY) !== null && _b !== void 0 ? _b : 0}${ghost.direction[0]}${ghost.name[0]}` +
+                `${ghost.originalName ? ghost.originalName[0] : '-'}${ghost.scared ? 1 : 0}${ghost.inHouse ? 1 : 0}` +
+                `${ghost.justReleasedFromHouse ? 1 : 0},${ghost.respawnCounter},${ghost.freezeCounter}`;
+        if (ghost.scared && ghost.target)
+            text += `>${ghost.target.x},${ghost.target.y}`;
+    }
+    return text;
+};
+/**
+ * The game one frame later, Pac-Man stepping in `heading`: his move, the dot he may eat, the
+ * ghosts' answer, and the start of the frame after. null when a ghost gets him.
+ */
+const step = (table, from, heading) => {
+    table.effort++;
+    const pacman = Object.assign({}, from.pacman);
+    const ghosts = [];
+    for (const ghost of from.ghosts)
+        ghosts.push(Object.assign({}, ghost));
+    pacman.x += STEP_X[heading];
+    pacman.y += STEP_Y[heading];
+    pacman.direction = HEADINGS[heading];
+    const store = table.shell;
+    store.pacman = pacman;
+    store.ghosts = ghosts;
+    let { eaten, left, mark } = from;
+    const cell = pacman.x * _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT + pacman.y;
+    if (table.level[cell] && !eaten[cell]) {
+        eaten = eaten.slice();
+        eaten[cell] = 1;
+        left--;
+        mark ^= MARKS[cell];
+        if (table.level[cell] === POWER_LEVEL)
+            _core_rules__WEBPACK_IMPORTED_MODULE_2__.Rules.activatePowerUp(store);
+    }
+    _ghosts_movement__WEBPACK_IMPORTED_MODULE_3__.GhostsMovement.setModeState(from.mode);
+    _core_random__WEBPACK_IMPORTED_MODULE_1__.Random.setState(from.rng);
+    _core_rules__WEBPACK_IMPORTED_MODULE_2__.Rules.resolveFrame(store);
+    if (pacman.deadRemainingDuration)
+        return null;
+    if (left > 0)
+        _core_rules__WEBPACK_IMPORTED_MODULE_2__.Rules.beginFrame(store);
+    return { pacman, ghosts: store.ghosts, mode: _ghosts_movement__WEBPACK_IMPORTED_MODULE_3__.GhostsMovement.getModeState(), rng: _core_random__WEBPACK_IMPORTED_MODULE_1__.Random.getState(), eaten, left, mark };
+};
+/* ---------- the tour: an order in which to visit the dots ---------- */
+/** Nearest dot first, then 2-opt: turn a stretch of the walk around whenever that makes it shorter. */
+const planTour = (maze, start, dots) => {
+    const far = (a, b) => maze.distance[a * CELLS + b];
+    const todo = dots.slice();
+    const route = [start];
+    while (todo.length > 0) {
+        const here = route[route.length - 1];
+        let pick = 0;
+        for (let i = 1; i < todo.length; i++) {
+            if (far(here, todo[i]) < far(here, todo[pick]))
+                pick = i;
+        }
+        route.push(todo[pick]);
+        todo.splice(pick, 1);
+    }
+    const count = route.length;
+    for (let pass = 0; pass < 2 + Math.floor(4000 / (count + 20)); pass++) {
+        let improved = false;
+        for (let i = 1; i < count - 1; i++) {
+            for (let j = i + 1; j < count; j++) {
+                let gain = far(route[i - 1], route[i]) - far(route[i - 1], route[j]);
+                if (j + 1 < count)
+                    gain += far(route[j], route[j + 1]) - far(route[i], route[j + 1]);
+                if (gain > 0) {
+                    for (let low = i, high = j; low < high; low++, high--) {
+                        const swap = route[low];
+                        route[low] = route[high];
+                        route[high] = swap;
+                    }
+                    improved = true;
+                }
+            }
+        }
+        if (!improved)
+            break;
+    }
+    return route.slice(1);
+};
+const dotsLeft = (table, sim) => {
+    const dots = [];
+    for (let cell = 0; cell < CELLS; cell++) {
+        if (table.level[cell] && !sim.eaten[cell])
+            dots.push(cell);
+    }
+    return dots;
+};
+/**
+ * Where to eat first when the next dot of the tour stays out of reach: a power pellet if one is
+ * left (it turns the tables on the ghosts), else a dot that is close to him and far from them.
+ */
+const pickDetour = (table, sim, dots) => {
+    const far = (a, b) => table.maze.distance[a * CELLS + b];
+    const here = cellOf(sim);
+    const threats = sim.ghosts.filter((ghost) => ghost.name !== 'eyes' && !ghost.scared).map((ghost) => ghost.x * _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT + ghost.y);
+    const pellets = dots.filter((cell) => table.level[cell] === POWER_LEVEL);
+    let best = -1;
+    let bestAppeal = -Infinity;
+    for (const cell of pellets.length > 0 ? pellets : dots) {
+        let clear = 12;
+        for (const threat of threats)
+            clear = Math.min(clear, far(threat, cell));
+        const appeal = clear - 0.5 * far(here, cell);
+        if (appeal > bestAppeal) {
+            bestAppeal = appeal;
+            best = cell;
+        }
+    }
+    return best;
+};
+/** Is a ghost that can catch him right next to Pac-Man? Their pictures touch when it is. */
+const isClose = (table, sim) => {
+    const here = cellOf(sim);
+    for (const ghost of sim.ghosts) {
+        if (ghost.name === 'eyes' || ghost.scared)
+            continue;
+        if (table.maze.distance[here * CELLS + ghost.x * _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT + ghost.y] <= 1)
+            return true;
+    }
+    return false;
+};
+const headingsOf = (line) => {
+    const headings = [];
+    for (let at = line; at && at.parent; at = at.parent)
+        headings.push(at.heading);
+    return headings.reverse();
+};
+/**
+ * Follow the most promising lines of play side by side for a number of frames and return them, best
+ * first. A line is better the more it eats and the less often a ghost comes right next to him,
+ * then the closer it ends to the next dot of the tour, then the fewer turns it takes. Every frame
+ * is played with the real rules, so a line that is returned is one Pac-Man can really walk. Empty
+ * when a ghost gets him on every line.
+ */
+const lookAhead = (table, root, tour, facing) => {
+    var _a, _b;
+    const { maze, settings } = table;
+    const goals = [];
+    for (const cell of tour) {
+        if (!root.eaten[cell]) {
+            goals.push(cell);
+            if (goals.length >= settings.lookahead + 2)
+                break;
+        }
+    }
+    let lines = [{ sim: root, parent: null, heading: facing, gained: 0, close: 0, turns: 0, score: 0 }];
+    for (let depth = 0; depth < settings.lookahead; depth++) {
+        const grown = new Map();
+        for (const line of lines) {
+            const from = line.sim;
+            for (const heading of maze.exits[cellOf(from)]) {
+                const after = step(table, from, heading);
+                if (!after)
+                    continue;
+                const caught = ((_a = after.pacman.ghostsEaten) !== null && _a !== void 0 ? _a : 0) - ((_b = from.pacman.ghostsEaten) !== null && _b !== void 0 ? _b : 0);
+                const gained = line.gained + (from.left - after.left) + caught;
+                const turns = line.turns + (heading !== line.heading ? 1 : 0);
+                let toGoal = 0;
+                for (const goal of goals) {
+                    if (!after.eaten[goal]) {
+                        toGoal = maze.distance[cellOf(after) * CELLS + goal];
+                        break;
+                    }
+                }
+                const close = line.close + (isClose(table, after) ? 1 : 0);
+                const score = -gained * 1e6 + close * settings.closeCost + toGoal * 1e2 + turns;
+                const grownLine = { sim: after, parent: line, heading, gained, close, turns, score };
+                if (after.left === 0)
+                    return [grownLine]; // this line clears the board
+                const key = `${describe(after.pacman, after.ghosts, after.mode, after.rng)}#${after.mark}`;
+                const known = grown.get(key);
+                if (!known || grownLine.score < known.score)
+                    grown.set(key, grownLine);
+            }
+        }
+        if (grown.size === 0)
+            return [];
+        lines = Array.from(grown.values())
+            .sort((a, b) => a.score - b.score)
+            .slice(0, settings.keep);
+    }
+    return lines;
+};
+/** The longest Pac-Man can stay alive from here when no line survives the whole look-ahead. */
+const lastStand = (table, root) => {
+    const { maze, settings } = table;
+    let lines = [{ sim: root, parent: null, heading: 0, gained: 0, close: 0, turns: 0, score: 0 }];
+    let cornered = false;
+    for (let depth = 0; depth < settings.lookahead; depth++) {
+        const grown = new Map();
+        for (const line of lines) {
+            for (const heading of maze.exits[cellOf(line.sim)]) {
+                const after = step(table, line.sim, heading);
+                if (!after)
+                    continue;
+                const gained = line.gained + (line.sim.left - after.left);
+                const key = `${describe(after.pacman, after.ghosts, after.mode, after.rng)}#${after.mark}`;
+                if (!grown.has(key))
+                    grown.set(key, { sim: after, parent: line, heading, gained, close: 0, turns: 0, score: -gained });
+            }
+        }
+        if (grown.size === 0) {
+            cornered = true;
+            break;
+        }
+        lines = Array.from(grown.values())
+            .sort((a, b) => a.score - b.score)
+            .slice(0, settings.keep);
+    }
+    const headings = headingsOf(lines[0]);
+    if (cornered) {
+        // one more step, for the frame in which nothing saves him any more
+        const exits = maze.exits[cellOf(lines[0].sim)];
+        if (exits.length > 0)
+            headings.push(exits[0]);
+    }
+    return headings;
+};
+/**
+ * Pac-Man's moves from `root` on: stretch after stretch, each the start of the best line the
+ * look-ahead finds, and back again when a stretch turns out to lead nowhere.
+ */
+const planGame = (table, root, effortLimit) => {
+    var _a, _b, _c, _d;
+    const { maze, settings } = table;
+    const stop = table.effort + effortLimit;
+    const played = [];
+    let sim = root;
+    let tour = planTour(maze, cellOf(root), dotsLeft(table, root));
+    let ruledOut = new Set();
+    let idle = 0;
+    let furthest = { left: root.left, headings: [], ghostsEaten: (_a = root.pacman.ghostsEaten) !== null && _a !== void 0 ? _a : 0 };
+    while (sim.left > 0 && table.effort < stop) {
+        if (idle >= STALL) {
+            // the dot he is after stays guarded: begin the tour somewhere else
+            const dots = dotsLeft(table, sim);
+            const first = pickDetour(table, sim, dots);
+            tour = [first].concat(planTour(maze, first, dots.filter((cell) => cell !== first)));
+            idle = 0;
+        }
+        const facing = Math.max(0, HEADINGS.indexOf(sim.pacman.direction));
+        const lines = lookAhead(table, sim, tour, facing);
+        let opening;
+        for (const line of lines) {
+            const start = headingsOf(line).slice(0, settings.commit);
+            if (!ruledOut.has(start.join(''))) {
+                opening = start;
+                break;
+            }
+        }
+        if (!opening) {
+            // no way on from here: take the last stretch back and rule it out
+            const last = played.pop();
+            if (!last)
+                break;
+            sim = last.before;
+            idle = last.idle;
+            tour = last.tour;
+            ruledOut = last.ruledOut;
+            ruledOut.add(last.headings.join(''));
+            continue;
+        }
+        const before = sim;
+        const headings = [];
+        for (const heading of opening) {
+            const after = step(table, sim, heading);
+            if (!after)
+                break; // cannot happen: the look-ahead has just played this line
+            headings.push(heading);
+            sim = after;
+            if (sim.left === 0)
+                break;
+        }
+        played.push({ before, headings, idle, ruledOut, tour });
+        ruledOut = new Set();
+        idle = sim.left < before.left ? 0 : idle + headings.length;
+        if (sim.left < furthest.left) {
+            furthest = {
+                left: sim.left,
+                headings: played.reduce((all, stretch) => all.concat(stretch.headings), []),
+                ghostsEaten: (_b = sim.pacman.ghostsEaten) !== null && _b !== void 0 ? _b : 0
+            };
+        }
+    }
+    if (sim.left === 0) {
+        return { headings: furthest.headings, finished: true, left: 0, ghostsEaten: furthest.ghostsEaten };
+    }
+    if (played.length > 0) {
+        // out of time in the middle of the search: go on from where it stands, which is not known to be a trap
+        const headings = played.reduce((all, stretch) => all.concat(stretch.headings), []);
+        return { headings, finished: false, left: sim.left, ghostsEaten: (_c = sim.pacman.ghostsEaten) !== null && _c !== void 0 ? _c : 0 };
+    }
+    if (furthest.headings.length > 0) {
+        // every way tried ends badly: take the one on which he eats the most before it does
+        return { headings: furthest.headings, finished: false, left: furthest.left, ghostsEaten: furthest.ghostsEaten };
+    }
+    // not a single safe stretch from here: stay alive as long as there is a way to
+    return { headings: lastStand(table, root), finished: false, left: root.left, ghostsEaten: (_d = root.pacman.ghostsEaten) !== null && _d !== void 0 ? _d : 0 };
+};
+const plans = new WeakMap();
+const spentOn = new WeakMap();
+/* The light and the dark picture are two runs of the same game: the second one reuses the plan. */
+let lastGame;
+const readTable = (store) => {
+    var _a, _b, _c, _d;
+    const level = new Uint8Array(CELLS);
+    for (let x = 0; x < _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_WIDTH; x++) {
+        for (let y = 0; y < _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT; y++) {
+            level[x * _core_constants__WEBPACK_IMPORTED_MODULE_0__.GRID_HEIGHT + y] = (_d = LEVELS[(_c = (_b = (_a = store.grid[x]) === null || _a === void 0 ? void 0 : _a[y]) === null || _b === void 0 ? void 0 : _b.level) !== null && _c !== void 0 ? _c : 'NONE']) !== null && _d !== void 0 ? _d : 0;
+        }
+    }
+    const shell = { pacman: store.pacman, ghosts: store.ghosts, grid: store.grid, config: store.config };
+    return { settings: USUAL, maze: getMaze(), level, shell, effort: 0 };
+};
+const readSim = (table, store, mode, rng) => {
+    let left = 0;
+    for (let cell = 0; cell < CELLS; cell++) {
+        if (table.level[cell])
+            left++;
+    }
+    return {
+        pacman: Object.assign({}, store.pacman),
+        ghosts: store.ghosts.map((ghost) => (Object.assign({}, ghost))),
+        mode,
+        rng,
+        eaten: new Uint8Array(CELLS),
+        left,
+        mark: 0
+    };
+};
+/** What the game looks like before each of the planned moves; the plan is cut where a ghost gets him. */
+const rehearse = (table, root, headings) => {
+    const expected = [];
+    const safe = [];
+    let sim = root;
+    for (const heading of headings) {
+        expected.push(describe(sim.pacman, sim.ghosts, sim.mode, sim.rng));
+        safe.push(heading);
+        sim = step(table, sim, heading);
+        if (!sim)
+            break;
+    }
+    return { headings: safe, expected, cursor: 0 };
+};
+const makePlan = (store) => {
+    var _a;
+    const realMode = _ghosts_movement__WEBPACK_IMPORTED_MODULE_3__.GhostsMovement.getModeState();
+    const realRng = _core_random__WEBPACK_IMPORTED_MODULE_1__.Random.getState();
+    let chosenRng = realRng;
+    try {
+        const table = readTable(store);
+        const opening = store.frameCount === 1 && store.gameHistory.length === 0;
+        const key = `${Array.from(table.level).join('')}@${describe(store.pacman, store.ghosts, realMode, 0)}`;
+        if (opening && lastGame && lastGame.key === key) {
+            chosenRng = lastGame.seed;
+            return rehearse(table, readSim(table, store, realMode, chosenRng), lastGame.headings);
+        }
+        // At the start of a game its random numbers can still be chosen, so a few seeds are tried and
+        // the best game is played. In the middle of a game they are what they are.
+        const hasPellets = table.level.some((value) => value === POWER_LEVEL);
+        const seeds = [];
+        for (let attempt = 0; attempt < (opening && hasPellets ? SEEDS : 1); attempt++) {
+            seeds.push((realRng + attempt * 0x9e3779b1) >>> 0);
+        }
+        // A game that was planned over and over is in trouble anyway: from then on plans are made cheaply.
+        const spent = (_a = spentOn.get(store)) !== null && _a !== void 0 ? _a : 0;
+        const tired = spent > TOTAL_EFFORT;
+        const effort = tired ? TIRED_EFFORT : opening ? FIRST_EFFORT : LATER_EFFORT;
+        // The best game clears the board, then is the shortest, a ghost eaten being worth a few frames;
+        // of the games that do not clear it, the one that leaves the fewest dots.
+        let best;
+        for (const settings of tired ? [USUAL] : [USUAL, ...OTHER_WAYS]) {
+            table.settings = settings;
+            for (const seed of seeds) {
+                const outcome = planGame(table, readSim(table, store, realMode, seed), effort);
+                const worth = outcome.finished ? outcome.headings.length - 6 * outcome.ghostsEaten : 1e6 + outcome.left;
+                if (!best || worth < best.worth)
+                    best = { outcome, seed, worth };
+            }
+            if (best && best.outcome.finished)
+                break; // the other ways are for when the usual one fails
+        }
+        spentOn.set(store, spent + table.effort);
+        if (!best)
+            return null;
+        chosenRng = best.seed;
+        if (opening && best.outcome.finished)
+            lastGame = { key, seed: best.seed, headings: best.outcome.headings };
+        return rehearse(table, readSim(table, store, realMode, chosenRng), best.outcome.headings);
+    }
+    finally {
+        _ghosts_movement__WEBPACK_IMPORTED_MODULE_3__.GhostsMovement.setModeState(realMode);
+        _core_random__WEBPACK_IMPORTED_MODULE_1__.Random.setState(chosenRng);
+    }
+};
+/**
+ * Pac-Man's next cell in the game of `store`, or null when there is no plan to follow (the caller
+ * then falls back on the simple heuristic). A plan is followed for as long as the game is exactly
+ * where the plan expects it to be; otherwise a new one is made from where the game really is.
+ */
+const nextCell = (store) => {
+    var _a;
+    let plan = plans.get(store);
+    const now = describe(store.pacman, store.ghosts, _ghosts_movement__WEBPACK_IMPORTED_MODULE_3__.GhostsMovement.getModeState(), _core_random__WEBPACK_IMPORTED_MODULE_1__.Random.getState());
+    if (!plan || plan.cursor >= plan.headings.length || plan.expected[plan.cursor] !== now) {
+        if (plan && plan.cursor < plan.headings.length) {
+            // should not happen: the planner plays by the very rules of the game
+            console.warn(`Pac-Man planner: the game left the plan at frame ${store.frameCount}, planning again`);
+        }
+        plan = (_a = makePlan(store)) !== null && _a !== void 0 ? _a : undefined;
+        if (!plan || plan.headings.length === 0) {
+            plans.delete(store);
+            return null;
+        }
+        plans.set(store, plan);
+    }
+    const heading = plan.headings[plan.cursor++];
+    return { x: store.pacman.x + STEP_X[heading], y: store.pacman.y + STEP_Y[heading] };
+};
+const PacmanPlanner = {
+    nextCell
 };
 
 

@@ -68,7 +68,12 @@ export const WALLS: {
 		.map(() => Array(GRID_HEIGHT + 1).fill({ active: false, id: '' }))
 };
 
+/* Everything worked out from the walls (valid moves, shortest paths) is kept until the walls change. */
+let wallsVersion = 0;
+export const getWallsVersion = () => wallsVersion;
+
 export const setWall = (x: number, y: number, direction: 'horizontal' | 'vertical', lineId: string, color?: string) => {
+	wallsVersion++;
 	if (direction === 'horizontal') {
 		if (x >= 0 && x < WALLS.horizontal.length && y >= 0 && y < WALLS.horizontal[0].length) {
 			WALLS.horizontal[x][y] = { active: true, id: lineId, color };

@@ -3,27 +3,8 @@ import * as fs from 'fs';
 import { ARCADE_GAMES, ArcadeRenderer } from 'pacman-contribution-graph';
 import * as path from 'path';
 
-const STATS_ENDPOINT = 'https://elec.abozanona.me/receive_stats.php';
-
-const reportStats = async (username, platform, gameType, stats) => {
-	try {
-		await fetch(STATS_ENDPOINT, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({
-				username,
-				platform,
-				game_type: gameType,
-				score: stats.totalScore,
-				steps: stats.steps,
-				ghosts_eaten: stats.ghostsEaten
-			})
-		});
-		console.log('📊 Stats reported to leaderboard');
-	} catch (e) {
-		console.warn('⚠️  Could not report stats:', e.message);
-	}
-};
+// This fork plays Pac-Man with a planner of its own, so its games are not sent to the leaderboard
+// of the original project, and it does not report who runs it either.
 
 const generateSvg = async (game, userName, githubToken, theme, playerStyle, showMonthLabels) => {
 	return new Promise((resolve, reject) => {
@@ -82,9 +63,6 @@ const generateSvg = async (game, userName, githubToken, theme, playerStyle, show
 			return;
 		}
 
-		// Track analytics (best-effort)
-		fetch('https://elec.abozanona.me/github-action-analytics.php?username=' + userName).catch(() => {});
-
 		const allStats = [];
 
 		for (const game of selectedGames) {
@@ -102,17 +80,12 @@ const generateSvg = async (game, userName, githubToken, theme, playerStyle, show
 			fs.mkdirSync(path.dirname(darkFile), { recursive: true });
 			fs.writeFileSync(darkFile, darkResult.svg);
 
-			if (lightResult.stats) allStats.push(lightResult.stats);
-			if (darkResult.stats) allStats.push(darkResult.stats);
+			if (lightResult.stats) allStats.push({ ...lightResult.stats, game, theme: 'light' });
+			if (darkResult.stats) allStats.push({ ...darkResult.stats, game, theme: 'dark' });
 		}
 
-		if (allStats.length > 0) {
-			const bestStats = {
-				totalScore: Math.max(...allStats.map((s) => s.totalScore)),
-				steps: Math.min(...allStats.map((s) => s.steps)),
-				ghostsEaten: Math.max(...allStats.map((s) => s.ghostsEaten ?? 0))
-			};
-			await reportStats(userName, 'github', selectedGames[0] || 'pacman', bestStats);
+		for (const stats of allStats) {
+			console.log(`🎮 ${stats.game} (${stats.theme}): ${stats.steps} steps, ${stats.ghostsEaten ?? 0} ghosts eaten`);
 		}
 	} catch (e) {
 		core.setFailed(`Action failed with "${e.message}"`);

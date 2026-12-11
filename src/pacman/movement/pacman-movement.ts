@@ -1,13 +1,38 @@
-import { GRID_HEIGHT, GRID_WIDTH, PACMAN_POWERUP_DURATION } from '../core/constants';
+import { GRID_HEIGHT, GRID_WIDTH } from '../core/constants';
+import { Rules } from '../core/rules';
 import { PlayerStyle, Point2d, StoreType } from '../types';
 import { Utils } from '../../shared/utils/utils';
 import { MovementUtils } from './movement-utils';
+import { PacmanPlanner } from './pacman-planner';
 
 const RECENT_POSITIONS_LIMIT = 5;
 
 const movePacman = (store: StoreType) => {
 	if (store.pacman.deadRemainingDuration) return;
 
+	// Pac-Man plans his game ahead (see pacman-planner.ts). The heuristic below is what he did
+	// before he could, and what he still does should there be no plan to follow.
+	let planned: Point2d | null = null;
+	try {
+		planned = PacmanPlanner.nextCell(store);
+	} catch (error) {
+		console.error('Error in the Pac-Man planner:', error);
+	}
+
+	if (planned) {
+		try {
+			updatePacmanPosition(store, planned);
+			checkAndEatPoint(store);
+		} catch (error) {
+			console.error('Error in movePacman:', error);
+		}
+		return;
+	}
+
+	moveByHeuristic(store);
+};
+
+const moveByHeuristic = (store: StoreType) => {
 	const hasPowerup = !!store.pacman.powerupRemainingDuration;
 	const scaredGhosts = store.ghosts.filter((ghost) => ghost.scared);
 
@@ -283,7 +308,7 @@ const checkAndEatPoint = (store: StoreType) => {
 
 		const theme = Utils.getCurrentTheme(store);
 		if (cell.level === 'FOURTH_QUARTILE') {
-			activatePowerUp(store);
+			Rules.activatePowerUp(store);
 		}
 
 		cell.level = 'NONE';
@@ -300,13 +325,6 @@ const checkAndEatPoint = (store: StoreType) => {
 
 		store.config.pointsIncreasedCallback(store.pacman.totalPoints);
 	}
-};
-
-const activatePowerUp = (store: StoreType) => {
-	store.pacman.powerupRemainingDuration = PACMAN_POWERUP_DURATION;
-	store.ghosts.forEach((g) => {
-		if (g.name !== 'eyes') g.scared = true;
-	});
 };
 
 export const PacmanMovement = {

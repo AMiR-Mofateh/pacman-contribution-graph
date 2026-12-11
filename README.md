@@ -9,6 +9,27 @@
 
 Transform your GitHub or GitLab contribution graph into arcade games! This JavaScript library offers a unique and engaging way to visualize your coding activity over the past year.
 
+## 🧠 This fork: a Pac-Man that is not caught
+
+This is a fork of [abozanona/pacman-contribution-graph](https://github.com/abozanona/pacman-contribution-graph) with one change: how Pac-Man chooses his moves. The picture, the maze, the ghosts and the speed are the original ones.
+
+In the original, Pac-Man steers by a heuristic and is caught again and again. Here he plans ahead. The ghosts follow fixed rules and the game's random numbers come from a seed, so their answer to any move can be worked out beforehand: Pac-Man plays the most promising lines of play a few seconds forward on copies of the game, walks the start of the best line on which nobody catches him, and takes a stretch back when it leads nowhere ([`src/pacman/movement/pacman-planner.ts`](src/pacman/movement/pacman-planner.ts)). The result is a game in which he eats every dot and is never caught. Should no such game be found, he stays alive for as long as there is a way to.
+
+What else is different:
+
+- The same calendar always gives the same game, in the light and in the dark picture alike.
+- Pac-Man keeps the ghosts at arm's length where he can, so their pictures do not run into his.
+- After a death Pac-Man comes back on the bottom row instead of below the board.
+- The action sends nothing to the leaderboard of the original project (games played by this planner do not belong there) and no analytics request.
+
+Use it like the original, from the `smart-pacman` branch:
+
+```yaml
+- uses: AMiR-Mofateh/pacman-contribution-graph@smart-pacman
+  with:
+      github_user_name: ${{ github.repository_owner }}
+```
+
 ## 🕹️ Available Games
 
 | Game                 | Game Name     | Description                                                          |

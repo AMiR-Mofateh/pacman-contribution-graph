@@ -1,4 +1,5 @@
-import { GRID_HEIGHT, GRID_WIDTH } from '../core/constants';
+import { getWallsVersion, GRID_HEIGHT, GRID_WIDTH } from '../core/constants';
+import { Random } from '../core/random';
 import { Ghost, Point2d, StoreType } from '../types';
 import { MovementUtils } from './movement-utils';
 
@@ -21,6 +22,16 @@ const resetGameMode = () => {
 	currentMode = 'scatter';
 	modeTimer = 0;
 	dotsRemaining = 0;
+};
+
+/* The ghosts' rhythm (scatter or chase, and for how long already), so that it can be saved and put back. */
+export type GhostModeState = { mode: string; timer: number };
+
+const getModeState = (): GhostModeState => ({ mode: currentMode, timer: modeTimer });
+
+const setModeState = (state: GhostModeState) => {
+	currentMode = state.mode;
+	modeTimer = state.timer;
 };
 
 const moveGhosts = (store: StoreType) => {
@@ -267,7 +278,7 @@ const moveScaredGhost = (ghost: Ghost, store: StoreType) => {
 	let possibleMoves = validMoves;
 
 	// 50% chance to choose a completely random move
-	if (Math.random() < 0.5) {
+	if (Random.next() < 0.5) {
 		// Choose any valid move
 	} else {
 		// Try to choose a move that goes in the direction of the target.
@@ -284,7 +295,7 @@ const moveScaredGhost = (ghost: Ghost, store: StoreType) => {
 	}
 
 	// Choose a random move from the possible moves
-	const [moveX, moveY] = possibleMoves[Math.floor(Math.random() * possibleMoves.length)];
+	const [moveX, moveY] = possibleMoves[Math.floor(Random.next() * possibleMoves.length)];
 
 	// Update ghost direction based on movement
 	if (moveX > 0) ghost.direction = 'right';
@@ -394,17 +405,16 @@ const moveGhostWithPersonality = (ghost: Ghost, store: StoreType) => {
 	}
 };
 
+type FirstStep = { x: number; y: number; direction?: 'right' | 'left' | 'up' | 'down' };
+
 // Improved version of BFS that respects the no-reversion rule
-const BFSTargetLocation = (
+const searchFirstStep = (
 	startX: number,
 	startY: number,
 	targetX: number,
 	targetY: number,
 	currentDirection?: 'right' | 'left' | 'up' | 'down'
-): { x: number; y: number; direction?: 'right' | 'left' | 'up' | 'down' } | null => {
-	// If we are already on target, no need to move
-	if (startX === targetX && startY === targetY) return null;
-
+): FirstStep | null => {
 	// Define a specific type for queue and path items
 	type PathNode = {
 		x: number;
@@ -489,11 +499,59 @@ const BFSTargetLocation = (
 		}
 	}
 
+	return null;
+};
+
+/* The search above only depends on the walls, so every answer is worked out once and kept. */
+let firstStepWallsVersion = -1;
+let firstStepCache = new Map<number, FirstStep | null>();
+const DIRECTION_INDEX: Record<string, number> = { right: 0, left: 1, up: 2, down: 3 };
+const isCell = (x: number, y: number) => (x | 0) === x && (y | 0) === y && x >= 0 && x < GRID_WIDTH && y >= 0 && y < GRID_HEIGHT;
+
+const findFirstStep = (
+	startX: number,
+	startY: number,
+	targetX: number,
+	targetY: number,
+	currentDirection?: 'right' | 'left' | 'up' | 'down'
+): FirstStep | null => {
+	if (!isCell(startX, startY) || !isCell(targetX, targetY)) {
+		return searchFirstStep(startX, startY, targetX, targetY, currentDirection);
+	}
+	if (firstStepWallsVersion !== getWallsVersion()) {
+		firstStepWallsVersion = getWallsVersion();
+		firstStepCache = new Map();
+	}
+	const cells = GRID_WIDTH * GRID_HEIGHT;
+	const key =
+		((startX * GRID_HEIGHT + startY) * cells + targetX * GRID_HEIGHT + targetY) * 4 + DIRECTION_INDEX[currentDirection || 'right'];
+	let step = firstStepCache.get(key);
+	if (step === undefined) {
+		step = searchFirstStep(startX, startY, targetX, targetY, currentDirection);
+		firstStepCache.set(key, step);
+	}
+	return step;
+};
+
+/** Where a ghost steps next on its way to a target. The answer is shared between callers: read it only. */
+const BFSTargetLocation = (
+	startX: number,
+	startY: number,
+	targetX: number,
+	targetY: number,
+	currentDirection?: 'right' | 'left' | 'up' | 'down'
+): FirstStep | null => {
+	// If we are already on target, no need to move
+	if (startX === targetX && startY === targetY) return null;
+
+	const firstStep = findFirstStep(startX, startY, targetX, targetY, currentDirection);
+	if (firstStep) return firstStep;
+
 	// If we don't find a path, check if there is any valid movement
 	const validMoves = MovementUtils.getValidMoves(startX, startY);
 	if (validMoves.length > 0) {
 		// Choose a random move if we can't find a path
-		const [dx, dy] = validMoves[Math.floor(Math.random() * validMoves.length)];
+		const [dx, dy] = validMoves[Math.floor(Random.next() * validMoves.length)];
 		let direction: 'right' | 'left' | 'up' | 'down' = currentDirection as 'right' | 'left' | 'up' | 'down';
 
 		if (dx > 0) direction = 'right';
@@ -533,7 +591,7 @@ const calculateGhostTarget = (ghost: Ghost, store: StoreType): Point2d => {
 		}
 
 		// Apply speed multiplier if chasing Pac-Man
-		if (Math.random() < 0.8 * speedMultiplier) {
+		if (Random.next() < 0.8 * speedMultiplier) {
 			// Blinky aims directly at Pac-Man
 			return { x: pacman.x, y: pacman.y };
 		}
@@ -634,8 +692,8 @@ const getPacmanDirection = (store: StoreType): [number, number] => {
 // Get a random destination for spooked ghosts
 const getRandomDestination = (x: number, y: number) => {
 	const maxDistance = 8;
-	const randomX = x + Math.floor(Math.random() * (2 * maxDistance + 1)) - maxDistance;
-	const randomY = y + Math.floor(Math.random() * (2 * maxDistance + 1)) - maxDistance;
+	const randomX = x + Math.floor(Random.next() * (2 * maxDistance + 1)) - maxDistance;
+	const randomY = y + Math.floor(Random.next() * (2 * maxDistance + 1)) - maxDistance;
 	return {
 		x: Math.max(0, Math.min(randomX, GRID_WIDTH - 1)),
 		y: Math.max(0, Math.min(randomY, GRID_HEIGHT - 1))
@@ -644,5 +702,7 @@ const getRandomDestination = (x: number, y: number) => {
 
 export const GhostsMovement = {
 	moveGhosts,
-	resetGameMode
+	resetGameMode,
+	getModeState,
+	setModeState
 };
